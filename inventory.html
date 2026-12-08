@@ -572,7 +572,7 @@ async function callAPIRetry(body, tries = 2, ms = 90000) {
 }
 
 async function fetchAllOwned(userId) {
-  const PAGE = 96;
+  const PAGE = 1000;
   const base = { action: 'collection', page_size: PAGE };
   if (userId) base.user_id = userId;
 
@@ -589,7 +589,8 @@ async function fetchAllOwned(userId) {
     return { items: all, meta: first };
   }
 
-  const pages = Math.ceil(Number(first.total) / PAGE);
+  const per   = (first.items || []).length || PAGE;
+  const pages = Math.ceil(Number(first.total) / per);
   const CONCURRENCY = 2;
   for (let p = 2; p <= pages; p += CONCURRENCY) {
     const batch = [];
