@@ -423,7 +423,25 @@ const BATCH_NAMES = {
 // 0 = normal group (sorted newest-first among themselves).
 // 999 = pinned to bottom regardless of card IDs.
 const BATCH_PRIORITY = { 'Base U': 999 };
+// Newest first. Put each new batch tag at the top when a pack launches.
+// Any batch NOT listed counts as brand-new and shows above everything.
+let batchRank = {}; // batch tag → pack_number, from /packs manifests
 
+async function loadBatchRanks() {
+  try {
+    const res  = await fetch(WORKER + '/packs');
+    const json = await res.json();
+    const packs = Array.isArray(json) ? json : (json.data ?? []);
+    for (const p of packs) {
+      const n = Number(p.pack_number);
+      if (!Number.isFinite(n)) continue;
+      const f = p.base_filter || {};
+      const tags = [p.batch, f.batch, f.batches, p.pack_id].flat().filter(Boolean);
+      for (const t of tags) batchRank[t] = Math.max(batchRank[t] ?? -1, n);
+    }
+  } catch { /* if /packs fails, page falls back to the old ordering */ }
+}
+  
 // ── AUTH STATE ───────────────────────────────────────────────────────────────
 let sessionToken = localStorage.getItem('tlk_session') || '';
 let currentUser  = null;
@@ -477,9 +495,10 @@ function getBatchOrder() {
   return Object.keys(batchMin).sort((a, b) => {
     const pa = BATCH_PRIORITY[a] ?? 0;
     const pb = BATCH_PRIORITY[b] ?? 0;
-    // Pinned batches (priority 999) go last; within same priority group sort newest-first
-    if (pa !== pb) return pa - pb;
-    return batchMin[b].localeCompare(batchMin[a]);
+    if (pa !== pb) return pa - pb;          // 'Base U' stays pinned last
+    const ra = batchRank[a] ?? -1, rb = batchRank[b] ?? -1;
+    if (ra !== rb) return rb - ra;              // highest pack_number first
+    return batchMin[b].localeCompare(batchMin[a]); // old fallback
   });
 }
 
@@ -530,6 +549,7 @@ async function callAPI(body) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Session-Token': sessionToken },
     body: JSON.stringify(body),
+    signal,
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`API ${res.status}: ${text.slice(0, 300)}`);
@@ -538,24 +558,45 @@ async function callAPI(body) {
   return (parsed && 'ok' in parsed && 'data' in parsed) ? parsed.data : parsed;
 }
 
-// Fetch ALL owned cards — loops through pages (Apps Script caps at 96/page)
-async function fetchAllOwned(userId) {
-  const PAGE   = 96;
-  const all    = [];
-  let page     = 1;
-  let firstRes = null;
-  while (true) {
-    const params = { action: 'collection', page, page_size: PAGE };
-    if (userId) params.user_id = userId;
-    const data = await callAPI(params);
-    if (!firstRes) firstRes = data; // keep for balance info
-    const items = data.items || [];
-    all.push(...items);
-    const total = Number(data.total ?? all.length);
-    if (all.length >= total || items.length < PAGE) break;
-    page++;
+// Read-only calls only — never use this for sell/formation_save etc.
+async function callAPIRetry(body, tries = 2, ms = 30000) {
+  for (let i = 0; i < tries; i++) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    try { return await callAPI(body, ctrl.signal); }
+    catch (e) { if (i === tries - 1) throw e; }
+    finally { clearTimeout(t); }
   }
-  return { items: all, meta: firstRes };
+}
+
+async function fetchAllOwned(userId) {
+  const PAGE = 96;
+  const base = { action: 'collection', page_size: PAGE };
+  if (userId) base.user_id = userId;
+
+  const first = await callAPIRetry({ ...base, page: 1 });
+  const all = [...(first.items || [])];
+
+  // No total returned → fall back to the old one-by-one loop
+  if (first.total == null) {
+    let page = 2, items = first.items || [];
+    while (items.length === PAGE) {
+      items = (await callAPIRetry({ ...base, page: page++ })).items || [];
+      all.push(...items);
+    }
+    return { items: all, meta: first };
+  }
+
+  const pages = Math.ceil(Number(first.total) / PAGE);
+  const CONCURRENCY = 3;
+  for (let p = 2; p <= pages; p += CONCURRENCY) {
+    const batch = [];
+    for (let q = p; q < p + CONCURRENCY && q <= pages; q++) {
+      batch.push(callAPIRetry({ ...base, page: q }));
+    }
+    for (const r of await Promise.all(batch)) all.push(...(r.items || []));
+  }
+  return { items: all, meta: first };
 }
 
 // ── DATA LOADING ─────────────────────────────────────────────────────────────
@@ -571,6 +612,7 @@ async function loadAllData() {
     const [cardsData, ownedResult] = await Promise.all([
       callAPI({ action: 'cards' }),
       fetchAllOwned(adminId || undefined),
+      loadBatchRanks(),
     ]);
 
     // Normalise catalog — cards API returns image_ref
