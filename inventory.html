@@ -544,7 +544,7 @@ async function dailyLogin() {
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
-async function callAPI(body) {
+async function callAPI(body, signal) {
   const res = await fetch(API_BASE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Session-Token': sessionToken },
