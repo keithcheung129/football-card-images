@@ -654,7 +654,7 @@ function populateFilterDropdowns() {
   // Batches in section order
   const batches = getBatchOrder();
   $('batch').innerHTML = '<option value="ALL">Batch: ALL</option>' +
-    batches.map(b => `<option value="${b}">${batchLabel[b] || b}</option>`).join('');
+    batches.map(b => `<option value="${b}">${batchLabel(b)}</option>`).join('');
 }
 
 // ── RENDER ────────────────────────────────────────────────────────────────────
