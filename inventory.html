@@ -561,7 +561,7 @@ async function callAPI(body, signal) {
 }
 
 // Read-only calls only — never use this for sell/formation_save etc.
-async function callAPIRetry(body, tries = 2, ms = 30000) {
+async function callAPIRetry(body, tries = 2, ms = 90000) {
   for (let i = 0; i < tries; i++) {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), ms);
@@ -590,7 +590,7 @@ async function fetchAllOwned(userId) {
   }
 
   const pages = Math.ceil(Number(first.total) / PAGE);
-  const CONCURRENCY = 3;
+  const CONCURRENCY = 2;
   for (let p = 2; p <= pages; p += CONCURRENCY) {
     const batch = [];
     for (let q = p; q < p + CONCURRENCY && q <= pages; q++) {
