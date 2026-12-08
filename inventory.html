@@ -423,9 +423,9 @@ const BATCH_NAMES = {
 // 0 = normal group (sorted newest-first among themselves).
 // 999 = pinned to bottom regardless of card IDs.
 const BATCH_PRIORITY = { 'Base U': 999 };
-// Newest first. Put each new batch tag at the top when a pack launches.
-// Any batch NOT listed counts as brand-new and shows above everything.
+
 let batchRank = {}; // batch tag → pack_number, from /packs manifests
+let batchLabelMap = {}; // pack_id → display_name
 
 async function loadBatchRanks() {
   try {
@@ -433,14 +433,16 @@ async function loadBatchRanks() {
     const json = await res.json();
     const packs = Array.isArray(json) ? json : (json.data ?? []);
     for (const p of packs) {
+      if (p.pack_id && p.display_name) batchLabelMap[p.pack_id] = p.display_name;
       const n = Number(p.pack_number);
       if (!Number.isFinite(n)) continue;
-      const f = p.base_filter || {};
-      const tags = [p.batch, f.batch, f.batches, p.pack_id].flat().filter(Boolean);
+      const tags = [p.pack_id].filter(Boolean);
       for (const t of tags) batchRank[t] = Math.max(batchRank[t] ?? -1, n);
     }
   } catch { /* if /packs fails, page falls back to the old ordering */ }
 }
+
+const batchLabel = b => BATCH_NAMES[b] || batchLabelMap[b] || b;
   
 // ── AUTH STATE ───────────────────────────────────────────────────────────────
 let sessionToken = localStorage.getItem('tlk_session') || '';
@@ -651,7 +653,7 @@ function populateFilterDropdowns() {
   // Batches in section order
   const batches = getBatchOrder();
   $('batch').innerHTML = '<option value="ALL">Batch: ALL</option>' +
-    batches.map(b => `<option value="${b}">${BATCH_NAMES[b] || b}</option>`).join('');
+    batches.map(b => `<option value="${b}">${batchLabel[b] || b}</option>`).join('');
 }
 
 // ── RENDER ────────────────────────────────────────────────────────────────────
@@ -716,7 +718,7 @@ function renderAll() {
     const hdr = document.createElement('div');
     hdr.className = 'section-hdr';
     hdr.innerHTML =
-      `<span class="section-name">${BATCH_NAMES[batchName] || batchName}</span>` +
+      `<span class="section-name">${batchLabel(batchName)}</span>` +
       `<span style="display:flex;align-items:center;gap:8px">` +
         `<span class="section-count">${ownedHere} / ${sorted.length}</span>` +
         `<span class="section-chevron">▾</span>` +
